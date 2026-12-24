@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "locgate"
+version = "0.1.0"
+description = "Zero-dependency CI linter for game localization tables and Yarn Spinner dialogue."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [{ name = "zvvzvvw", email = "zvvzvvw@gmail.com" }]
+keywords = ["gamedev", "localization", "i18n", "godot", "yarn-spinner", "ci", "linter"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: ISC License (ISCL)",
+    "Programming Language :: Python :: 3",
+    "Topic :: Games/Entertainment",
+    "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.scripts]
+locgate = "locgate.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/zvvzvvw/locgate"
+Repository = "https://github.com/zvvzvvw/locgate"
+Issues = "https://github.com/zvvzvvw/locgate/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
