@@ -64,6 +64,110 @@ def check_placeholders(source: LocaleTable, target: LocaleTable) -> List[Finding
     return findings
 
 
+_BBCODE_RE = re.compile(r"\[(\/?)([A-Za-z][A-Za-z0-9_]*)(?:=[^\]]*|\s+[^\]]*)?\]")
+_RICHTEXT_RE = re.compile(r"<(\/?)([A-Za-z][A-Za-z0-9_]*)(?:=[^>]*|\s+[^>]*)?(\/?)>")
+_SELF_CLOSING_BBCODE = frozenset({"br", "img", "hr", "lb", "rb"})
+_SELF_CLOSING_HTML = frozenset({"br", "hr", "img", "sprite", "space"})
+_KNOWN_BBCODE_TAGS = frozenset({
+    "b", "i", "u", "s", "code", "center", "right", "left", "fill",
+    "indent", "url", "color", "bgcolor", "fgcolor", "font", "font_size",
+    "outline_size", "outline_color", "table", "cell", "ul", "ol",
+    "wave", "tornado", "shake", "fade", "rainbow", "pulse", "hint",
+    "img", "br", "hr", "lb", "rb",
+})
+_KNOWN_RICHTEXT_TAGS = frozenset({
+    "b", "i", "u", "s", "color", "size", "mark", "sup", "sub", "alpha",
+    "align", "cspace", "font", "indent", "line-height", "link", "noparse",
+    "nobr", "style", "uppercase", "lowercase", "smallcaps", "br", "hr",
+    "img", "sprite", "space",
+})
+
+
+def _validate_tag_stack(
+    text: str,
+    pattern: re.Pattern[str],
+    known: frozenset[str],
+    self_closing: frozenset[str],
+    *,
+    is_html: bool = False,
+) -> Tuple[List[str], Counter[str]]:
+    scrubbed = text.replace("[[", "").replace("]]", "") if not is_html else text
+    stack: List[str] = []
+    errors: List[str] = []
+    seen: Counter[str] = Counter()
+
+    for m in pattern.finditer(scrubbed):
+        closing = bool(m.group(1))
+        name = m.group(2).lower()
+        if name not in known:
+            continue
+        self_close_slash = is_html and bool(m.group(3))
+        if name in self_closing or self_close_slash:
+            seen[name] += 1
+            continue
+        if closing:
+            if not stack:
+                errors.append(f"unexpected closing tag '{m.group(0)}'")
+            elif stack[-1] != name:
+                errors.append(f"mismatched closing tag '{m.group(0)}' (expected closing '{stack[-1]}')")
+                if name in stack:
+                    while stack and stack[-1] != name:
+                        stack.pop()
+                    stack.pop()
+            else:
+                stack.pop()
+        else:
+            stack.append(name)
+            seen[name] += 1
+
+    for unclosed in stack:
+        errors.append(f"unclosed tag '{unclosed}'")
+    return errors, seen
+
+
+def check_markup_tags(source: LocaleTable, target: LocaleTable) -> List[Finding]:
+    """Validate BBCode (Godot) and rich-text XML (Unity/TMP) tag balance and parity."""
+    findings: List[Finding] = []
+    for key, src_entry in source.entries.items():
+        tgt_entry = target.entries.get(key)
+        if tgt_entry is None or not tgt_entry.text.strip():
+            continue
+
+        _, src_bb = _validate_tag_stack(src_entry.text, _BBCODE_RE, _KNOWN_BBCODE_TAGS, _SELF_CLOSING_BBCODE)
+        _, src_rt = _validate_tag_stack(src_entry.text, _RICHTEXT_RE, _KNOWN_RICHTEXT_TAGS, _SELF_CLOSING_HTML, is_html=True)
+
+        bb_errs, tgt_bb = _validate_tag_stack(tgt_entry.text, _BBCODE_RE, _KNOWN_BBCODE_TAGS, _SELF_CLOSING_BBCODE)
+        rt_errs, tgt_rt = _validate_tag_stack(tgt_entry.text, _RICHTEXT_RE, _KNOWN_RICHTEXT_TAGS, _SELF_CLOSING_HTML, is_html=True)
+
+        for err in bb_errs + rt_errs:
+            findings.append(
+                Finding(
+                    rule="broken-tag",
+                    severity="error",
+                    message=f"Markup error in '{key}' ({target.locale}): {err}.",
+                    file=tgt_entry.file,
+                    line=tgt_entry.line,
+                    locale=target.locale,
+                    key=key,
+                )
+            )
+
+        if src_bb != tgt_bb or src_rt != tgt_rt:
+            findings.append(
+                Finding(
+                    rule="tag-mismatch",
+                    severity="warning",
+                    message=f"Markup tag set differs in '{key}' ({target.locale}).",
+                    file=tgt_entry.file,
+                    line=tgt_entry.line,
+                    locale=target.locale,
+                    key=key,
+                )
+            )
+
+    return findings
+
+
 def check_key_parity(source: LocaleTable, target: LocaleTable) -> List[Finding]:
     """Check for missing, empty, and orphan keys relative to the source locale."""
     findings: List[Finding] = []
