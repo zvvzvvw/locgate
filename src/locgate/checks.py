@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 import re
+import unicodedata
 from typing import Dict, List, Tuple
 
 from locgate.model import Finding, LocaleTable
@@ -165,6 +166,69 @@ def check_markup_tags(source: LocaleTable, target: LocaleTable) -> List[Finding]
                 )
             )
 
+    return findings
+
+
+def check_whitespace_and_escapes(source: LocaleTable, target: LocaleTable) -> List[Finding]:
+    """Warn on newline/tab count drift or accidental leading/trailing spaces."""
+    findings: List[Finding] = []
+    for key, src_entry in source.entries.items():
+        tgt_entry = target.entries.get(key)
+        if tgt_entry is None or not tgt_entry.text:
+            continue
+        src_text = src_entry.text
+        tgt_text = tgt_entry.text
+        if not src_text.strip() or not tgt_text.strip():
+            continue
+
+        if src_text.count("\n") != tgt_text.count("\n"):
+            findings.append(
+                Finding(
+                    rule="newline-mismatch",
+                    severity="warning",
+                    message=(
+                        f"Newline count differs in '{key}' ({target.locale}): "
+                        f"source={src_text.count(chr(10))}, target={tgt_text.count(chr(10))}."
+                    ),
+                    file=tgt_entry.file,
+                    line=tgt_entry.line,
+                    locale=target.locale,
+                    key=key,
+                )
+            )
+
+        if src_text.count("\\n") != tgt_text.count("\\n"):
+            findings.append(
+                Finding(
+                    rule="escaped-newline-mismatch",
+                    severity="warning",
+                    message=(
+                        f"Escaped '\\n' count differs in '{key}' ({target.locale}): "
+                        f"source={src_text.count(chr(92) + 'n')}, target={tgt_text.count(chr(92) + 'n')}."
+                    ),
+                    file=tgt_entry.file,
+                    line=tgt_entry.line,
+                    locale=target.locale,
+                    key=key,
+                )
+            )
+
+        src_lead = len(src_text) - len(src_text.lstrip(" "))
+        tgt_lead = len(tgt_text) - len(tgt_text.lstrip(" "))
+        src_trail = len(src_text) - len(src_text.rstrip(" "))
+        tgt_trail = len(tgt_text) - len(tgt_text.rstrip(" "))
+        if (src_lead > 0) != (tgt_lead > 0) or (src_trail > 0) != (tgt_trail > 0):
+            findings.append(
+                Finding(
+                    rule="edge-whitespace",
+                    severity="warning",
+                    message=f"Leading/trailing space mismatch in '{key}' ({target.locale}).",
+                    file=tgt_entry.file,
+                    line=tgt_entry.line,
+                    locale=target.locale,
+                    key=key,
+                )
+            )
     return findings
 
 
