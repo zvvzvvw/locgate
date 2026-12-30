@@ -232,6 +232,61 @@ def check_whitespace_and_escapes(source: LocaleTable, target: LocaleTable) -> Li
     return findings
 
 
+def _visible_text(text: str) -> str:
+    """Strip markup tags so UI expansion checks measure rendered text only."""
+    cleaned = _BBCODE_RE.sub("", text)
+    cleaned = _RICHTEXT_RE.sub("", cleaned)
+    return cleaned
+
+
+def display_width(text: str) -> float:
+    """Estimate rendered width with East Asian Wide/Fullwidth characters weighted at 1.8."""
+    total = 0.0
+    for ch in _visible_text(text):
+        ea = unicodedata.east_asian_width(ch)
+        if ea in ("W", "F"):
+            total += 1.8
+        else:
+            total += 1.0
+    return total
+
+
+def check_text_expansion(
+    source: LocaleTable,
+    target: LocaleTable,
+    *,
+    max_ratio: float = 1.45,
+    min_source_width: float = 8.0,
+) -> List[Finding]:
+    """Flag translations that significantly exceed source visual width (UI overflow risk)."""
+    findings: List[Finding] = []
+    for key, src_entry in source.entries.items():
+        tgt_entry = target.entries.get(key)
+        if tgt_entry is None or not tgt_entry.text.strip():
+            continue
+        src_w = display_width(src_entry.text)
+        if src_w < min_source_width:
+            continue
+        tgt_w = display_width(tgt_entry.text)
+        ratio = tgt_w / src_w
+        if ratio > max_ratio:
+            findings.append(
+                Finding(
+                    rule="text-expansion",
+                    severity="warning",
+                    message=(
+                        f"Text expansion {ratio:.2f}x in '{key}' ({target.locale}) "
+                        f"exceeds {max_ratio:.2f}x limit (src={src_w:.1f}, tgt={tgt_w:.1f})."
+                    ),
+                    file=tgt_entry.file,
+                    line=tgt_entry.line,
+                    locale=target.locale,
+                    key=key,
+                )
+            )
+    return findings
+
+
 def check_key_parity(source: LocaleTable, target: LocaleTable) -> List[Finding]:
     """Check for missing, empty, and orphan keys relative to the source locale."""
     findings: List[Finding] = []
